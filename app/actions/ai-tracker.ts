@@ -2,7 +2,7 @@
 
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { createRequire } from "module";
+import { extractTextFromDocument } from "@/lib/documents/extract-text";
 import { JudgingResult, DNAMilestone } from "@/types/common";
 
 // Initialize Gemini
@@ -107,19 +107,20 @@ function extractJSON(text: string) {
  * PHASE 1: DNA Synthesis
  * Takes a project document (PDF or Text) and extracts the core technical milestones.
  */
-export async function synthesizeProjectDNA(teamId: string, fileData?: Buffer, textContent?: string) {
+export async function synthesizeProjectDNA(
+  teamId: string,
+  fileData?: Buffer,
+  textContent?: string,
+  fileName?: string
+) {
   try {
     const supabaseAdmin = await createAdminClient();
 
     let extractedText = textContent || "";
 
-    // 1. Extract text from PDF if provided
-    if (fileData) {
-      // Lazy-load pdf-parse to avoid build-time browser API issues
-      const require = createRequire(import.meta.url);
-      const pdf = require("pdf-parse");
-      const result = await pdf(fileData);
-      extractedText = result.text;
+    // 1. Extract text from uploaded project document (PDF, DOCX, MD, TXT)
+    if (!extractedText && fileData) {
+      extractedText = await extractTextFromDocument(fileData, fileName);
     }
 
     if (!extractedText || extractedText.trim().length < 50) {

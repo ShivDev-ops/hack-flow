@@ -1,8 +1,13 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { getLabSession } from "@/app/actions/lab-auth";
-import { getTeamConfig, updateMissionSpecs, getTeamAuditResults, triggerTeamReAudit } from "@/app/actions/lab-config";
+import { useState, useEffect, useRef } from "react";
+import {
+  getMissionSpecsState,
+  createSrsUploadUrl,
+  updateMissionSpecs,
+  triggerTeamReAudit,
+} from "@/app/actions/lab-config";
+import { validateSrsFileMeta } from "@/lib/documents/constants";
 import { Loader2, Save, Upload, FileText, GitBranch, Link as LinkIcon, CheckCircle2, Circle, Zap } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { AuditReportModal } from "@/components/dashboard/audit-report-modal";
@@ -21,7 +26,9 @@ export default function MissionSpecsPage() {
   const [saving, setSaving] = useState(false);
   const [auditing, setAuditing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [warning, setWarning] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [isReportOpen, setIsReportOpen] = useState(false);
   const [auditResults, setAuditResults] = useState<JudgingResult | null>(null);
@@ -31,46 +38,47 @@ export default function MissionSpecsPage() {
   useEffect(() => {
     const init = async () => {
       setLoading(true);
-      const sessionData = await getLabSession();
-      setSession(sessionData);
+      try {
+        const state = await getMissionSpecsState();
+        setSession(state.session);
 
-      if (sessionData?.teamId) {
-        // 1. Fetch Config
-        const res = await getTeamConfig(sessionData.teamId);
-        if (res.success && res.config) {
-          setRepoUrl(res.config.repo_url || "");
-          setDeploymentUrl(res.config.deployment_url || "");
-          setExistingSrsPath(res.config.srs_document_path || null);
-          
-          // Get team name etc
-          const { data: team } = await supabase.from("hf_teams").select("*").eq("id", sessionData.teamId).single();
-          setTeamData(team);
+        if (state.success && state.session?.teamId) {
+          if (state.team) {
+            setTeamData(state.team);
+            setRepoUrl(state.team.repo_url || "");
+            setDeploymentUrl(state.team.deployment_url || "");
+            setExistingSrsPath(state.team.srs_document_path || null);
+          }
+          setMilestones(state.milestones || []);
+          setAuditResults(state.audit || null);
+        } else if (state.error) {
+          setError(state.error);
         }
-
-        // 2. Fetch DNA Milestones
-        const { data: dna } = await supabase
-          .from("hf_project_dna")
-          .select("*")
-          .eq("team_id", sessionData.teamId)
-          .order("created_at", { ascending: true });
-        
-        setMilestones(dna || []);
-
-        // 3. Fetch Audit Results
-        const auditRes = await getTeamAuditResults(sessionData.teamId);
-        if (auditRes.success) {
-            setAuditResults(auditRes.audit);
-        }
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : "Failed to load mission specs.");
+      } finally {
+        setLoading(false);
       }
-      setLoading(false);
     };
     init();
-  }, [supabase]);
+  }, []);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files[0]) {
-      setSrsDocument(e.target.files[0]);
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const validationError = validateSrsFileMeta(file.name, file.size);
+    if (validationError) {
+      setError(validationError);
+      setWarning(null);
+      setSrsDocument(null);
+      e.target.value = "";
+      return;
     }
+
+    setError(null);
+    setWarning(null);
+    setSrsDocument(file);
   };
 
   const handleSave = async () => {
@@ -91,40 +99,88 @@ export default function MissionSpecsPage() {
     }
 
     // Basic URL validation
-    if (cleanRepoUrl && !cleanRepoUrl.startsWith('https://github.com')) {
+    if (
+      cleanRepoUrl &&
+      !cleanRepoUrl.startsWith('https://github.com') &&
+      !cleanRepoUrl.startsWith('https://www.github.com')
+    ) {
         setError("Please enter a valid GitHub URL (e.g., https://github.com/org/repo).");
         return;
     }
 
-    setSaving(true);
-    setError(null);
-    setSuccess(null);
-
-    const formData = new FormData();
-    formData.append("teamId", session.teamId);
-    formData.append("repoUrl", cleanRepoUrl);
-    formData.append("deploymentUrl", cleanDeploymentUrl);
     if (srsDocument) {
-      formData.append("srsDocument", srsDocument);
+      const fileError = validateSrsFileMeta(srsDocument.name, srsDocument.size);
+      if (fileError) {
+        setError(fileError);
+        return;
+      }
     }
 
+    setSaving(true);
+    setError(null);
+    setWarning(null);
+    setSuccess(null);
+
     try {
-      const res = await updateMissionSpecs(formData);
+      let uploadedPath: string | undefined;
+
+      if (srsDocument) {
+        const signedRes = await createSrsUploadUrl(srsDocument.name, srsDocument.size);
+        if (!signedRes.success || !signedRes.path || !signedRes.token) {
+          setError(signedRes.error || "Failed to prepare document upload.");
+          return;
+        }
+
+        const { error: uploadError } = await supabase.storage
+          .from("team_resources")
+          .uploadToSignedUrl(signedRes.path, signedRes.token, srsDocument, {
+            contentType: srsDocument.type || undefined,
+          });
+
+        if (uploadError) {
+          setError(`Storage upload failed: ${uploadError.message}`);
+          return;
+        }
+
+        uploadedPath = signedRes.path;
+      }
+
+      const res = await updateMissionSpecs({
+        teamId: session.teamId,
+        repoUrl: cleanRepoUrl,
+        deploymentUrl: cleanDeploymentUrl,
+        srsPath: uploadedPath,
+        srsFileName: srsDocument?.name,
+      });
+
       if (res.success) {
-        setSuccess("Mission specs saved and DNA synthesized!");
         if (res.path) {
           setExistingSrsPath(res.path);
         }
+        if (res.team) {
+          setTeamData(res.team);
+        }
+        if (res.milestones) {
+          setMilestones(res.milestones);
+        }
         setSrsDocument(null);
-        
-        // Refresh milestones
-        const { data: dna } = await supabase
-          .from("hf_project_dna")
-          .select("*")
-          .eq("team_id", session.teamId)
-          .order("created_at", { ascending: true });
-        setMilestones(dna || []);
+        if (fileInputRef.current) {
+          fileInputRef.current.value = "";
+        }
 
+        if (res.synthesisSuccess === false) {
+          setSuccess("Mission specs and document saved.");
+          setWarning(
+            res.synthesisError
+              ? `AI DNA synthesis could not complete: ${res.synthesisError}`
+              : "Document was saved, but AI DNA synthesis did not complete."
+          );
+        } else if (res.synthesisSuccess === true) {
+          const count = res.milestonesCount ?? res.milestones?.length ?? 0;
+          setSuccess(`Mission specs saved and ${count} DNA milestones synthesized!`);
+        } else {
+          setSuccess("Mission specs saved successfully!");
+        }
       } else {
         setError(res.error || "An unknown error occurred.");
       }
@@ -140,6 +196,7 @@ export default function MissionSpecsPage() {
       if (!session?.teamId) return;
       setAuditing(true);
       setError(null);
+      setWarning(null);
       setSuccess(null);
       try {
           console.log("[RE_AUDIT] Triggering re-audit for team:", session.teamId);
@@ -149,25 +206,21 @@ export default function MissionSpecsPage() {
           if (res.success) {
               setSuccess("Re-audit complete! DNA updated and report generated.");
               setAuditResults(res.audit ?? null);
-              // Refresh milestones
-              const { data: dna } = await supabase
-                .from("hf_project_dna")
-                .select("*")
-                .eq("team_id", session.teamId)
-                .order("created_at", { ascending: true });
-              setMilestones(dna || []);
-              
-              // Also update progress score in local teamData
-              const { data: team } = await supabase.from("hf_teams").select("*").eq("id", session.teamId).single();
-              setTeamData(team);
+              const refreshed = await getMissionSpecsState();
+              if (refreshed.success) {
+                setMilestones(refreshed.milestones || []);
+                if (refreshed.team) {
+                  setTeamData(refreshed.team);
+                }
+              }
               
               // Open report
               setIsReportOpen(true);
           } else {
               setError(res.error || "Audit failed.");
           }
-      } catch (err: any) {
-          setError(err.message);
+      } catch (err: unknown) {
+          setError(err instanceof Error ? err.message : "Audit failed.");
       } finally {
           setAuditing(false);
       }
@@ -245,6 +298,7 @@ export default function MissionSpecsPage() {
               <label className={`cursor-pointer bg-white/5 border border-white/10 text-white px-4 py-2 rounded-lg transition-colors ${isLead ? 'hover:bg-white/10' : 'opacity-50 cursor-not-allowed'}`}>
                   <span className="flex items-center gap-2 text-sm"><Upload size={16} /> Choose File</span>
                   <input
+                    ref={fileInputRef}
                     type="file"
                     onChange={handleFileChange}
                     className="hidden"
@@ -260,6 +314,7 @@ export default function MissionSpecsPage() {
           </div>
 
           {error && <div className="text-red-500 bg-red-500/10 p-3 rounded-md border border-red-500/20 text-xs font-mono">{error}</div>}
+          {warning && <div className="text-amber-300 bg-amber-500/10 p-3 rounded-md border border-amber-500/20 text-xs font-mono">{warning}</div>}
           {success && <div className="text-emerald-400 bg-emerald-500/10 p-3 rounded-md border border-emerald-500/20 text-xs font-mono">{success}</div>}
 
           {isLead && (
