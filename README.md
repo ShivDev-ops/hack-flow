@@ -6,23 +6,23 @@
 
 ---
 
-## ?? Key Features
+## Key Features
 - **Global War Room**: Spectator dashboard showing live fleet status, commits, and a scrolling achievement ticker.
 - **Proactive AI Architect**: An AI technical lead that analyzes commits and broadcasts high-impact advice.
 - **Proof of Work Verification**: Task completion is tied directly to GitHub commit hashes.
 
-## ?? Tech Stack
+##  Tech Stack
 - **Frontend**: Next.js 15 (App Router), Tailwind CSS, Framer Motion
 - **Backend**: Supabase (PostgreSQL + Realtime)
 - **AI & Auth**: Gemini 3.1, NextAuth.js
 
-## ?? Architecture
+##  Architecture
 - /war-room: Live spectator engine for event halls.
 - /lab: Student-facing "Mission Control" terminal.
 - /dashboard: Organizer Command Center.
 - /admin/fleet-cmd: System override controls.
 
-## ?? Setup & Installation
+##  Setup & Installation
 
 `ash
 git clone https://github.com/your-repo/hack-flow.git
@@ -36,4 +36,4 @@ npm run dev
 `
 
 **Engineered for the 1%. Mission Control Secured.**
-© 2026 Hack-Flow Protocol.
+ï¿½ 2026 Hack-Flow Protocol.
