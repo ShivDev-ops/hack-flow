@@ -4,6 +4,7 @@ import React from "react";
 import { X, Zap, BarChart3, MessageSquare, Target, Cpu, CheckCircle2, Circle } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Team, JudgingResult, DNAMilestone } from "@/types/common";
+import { clampScore, normalizeJudgingResult } from "@/lib/judging/scoring";
 
 interface AuditReportModalProps {
   isOpen: boolean;
@@ -16,11 +17,13 @@ interface AuditReportModalProps {
 export function AuditReportModal({ isOpen, onClose, team, results, milestones }: AuditReportModalProps) {
   if (!isOpen || !team) return null;
 
+  const normalizedResults = results ? normalizeJudgingResult(results) : null;
+
   const scoreFactors = [
-    { label: "Alignment", value: results?.alignment_score || 0, icon: Target, color: "text-blue-400", bg: "bg-blue-400/10" },
-    { label: "Execution", value: results?.execution_score || 0, icon: BarChart3, color: "text-emerald-400", bg: "bg-emerald-400/10" },
-    { label: "Innovation", value: results?.innovation_score || 0, icon: Zap, color: "text-amber-400", bg: "bg-amber-400/10" },
-    { label: "Technical Depth", value: results?.technical_score || 0, icon: Cpu, color: "text-purple-400", bg: "bg-purple-400/10" },
+    { label: "Alignment", value: normalizedResults?.alignment_score ?? 0, icon: Target, color: "text-blue-400", bg: "bg-blue-400/10" },
+    { label: "Execution", value: normalizedResults?.execution_score ?? 0, icon: BarChart3, color: "text-emerald-400", bg: "bg-emerald-400/10" },
+    { label: "Innovation", value: normalizedResults?.innovation_score ?? 0, icon: Zap, color: "text-amber-400", bg: "bg-amber-400/10" },
+    { label: "Technical Depth", value: normalizedResults?.technical_score ?? 0, icon: Cpu, color: "text-purple-400", bg: "bg-purple-400/10" },
   ];
 
   return (
@@ -57,8 +60,11 @@ export function AuditReportModal({ isOpen, onClose, team, results, milestones }:
                 <div className="lg:col-span-4 flex flex-col justify-center items-center bg-white/[0.02] border border-white/5 rounded-[2rem] p-10 relative overflow-hidden group">
                     <div className="absolute inset-0 bg-secondary/5 opacity-0 group-hover:opacity-100 transition-opacity duration-1000" />
                     <p className="text-[11px] font-black text-white/20 uppercase tracking-[0.5em] mb-4 relative z-10">Final_Audit_Score</p>
-                    <div className="text-8xl font-black text-white italic tracking-tighter relative z-10">
-                        {results?.total_score || "--"}
+                    <div className="flex items-baseline gap-2 relative z-10">
+                        <span className="text-7xl xl:text-8xl font-black text-white italic tracking-tighter">
+                            {normalizedResults ? normalizedResults.total_score.toFixed(1) : "--"}
+                        </span>
+                        {normalizedResults && <span className="text-xl font-black text-white/30 font-mono">/100</span>}
                     </div>
                     <div className="mt-6 px-6 py-2 bg-secondary/10 border border-secondary/20 rounded-full relative z-10">
                         <span className="text-[10px] font-black text-secondary uppercase tracking-widest">Global_Standing_Verified</span>
@@ -74,7 +80,10 @@ export function AuditReportModal({ isOpen, onClose, team, results, milestones }:
                                 </div>
                                 <span className="text-[10px] font-black text-white/40 uppercase tracking-widest">{factor.label}</span>
                             </div>
-                            <div className="text-3xl font-black text-white font-data-mono">{factor.value}</div>
+                            <div className="flex items-baseline gap-1 font-data-mono">
+                                <span className="text-3xl font-black text-white">{factor.value}</span>
+                                <span className="text-xs font-bold text-white/25">/100</span>
+                            </div>
                         </div>
                     ))}
                 </div>
@@ -102,7 +111,7 @@ export function AuditReportModal({ isOpen, onClose, team, results, milestones }:
                         <h3 className="text-sm font-black text-white uppercase tracking-[0.3em]">Implementation_Pulse // DNA_Match</h3>
                     </div>
                     <div className="text-right">
-                        <span className="text-[10px] font-black text-secondary uppercase tracking-widest">Completion: {team.ai_progress_score}%</span>
+                        <span className="text-[10px] font-black text-secondary uppercase tracking-widest">Completion: {clampScore(team.ai_progress_score ?? 0, 100)}%</span>
                     </div>
                 </div>
 

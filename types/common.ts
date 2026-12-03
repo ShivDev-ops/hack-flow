@@ -7,6 +7,7 @@ export interface Event {
   is_active: boolean;
   is_locked: boolean;
   event_pin?: string | null;
+  judging_rubric?: Record<string, number> | null;
   column_mapping: Record<string, string>;
   created_at: string;
 }
@@ -73,6 +74,7 @@ export interface Team {
   readable_id: string;
   repo_url?: string;
   deployment_url?: string;
+  srs_document_path?: string | null;
   ai_progress_score?: number;
   total_commits?: number;
   ai_status_summary?: string;

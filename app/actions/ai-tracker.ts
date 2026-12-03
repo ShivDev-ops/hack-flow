@@ -3,6 +3,12 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { extractTextFromDocument } from "@/lib/documents/extract-text";
+import {
+  clampScore,
+  computeMilestoneProgress,
+  computeWeightedTotalScore,
+  normalizeMilestoneWeights,
+} from "@/lib/judging/scoring";
 import { JudgingResult, DNAMilestone } from "@/types/common";
 
 // Initialize Gemini
@@ -150,7 +156,11 @@ export async function synthesizeProjectDNA(
 
     const result = await callWithRetry(() => flashModel.generateContent(prompt));
     await logAPIUsage(eventId, result, "DNA_SYNTHESIS");
-    const milestones = extractJSON(result.response.text());
+    const rawMilestones = extractJSON(result.response.text());
+    if (!Array.isArray(rawMilestones) || rawMilestones.length === 0) {
+      throw new Error("AI did not return valid project milestones.");
+    }
+    const milestones = normalizeMilestoneWeights(rawMilestones);
 
     // 3. Clear existing DNA for this team (Fresh Start)
     await supabaseAdmin.from("hf_project_dna").delete().eq("team_id", teamId);
@@ -326,16 +336,12 @@ export async function auditCodeChange(teamId: string, diffText: string, contextM
         .select("weight, status")
         .eq("team_id", teamId);
 
-      const totalProgress = allMilestones?.reduce((acc: number, m: any) => {
-        if (m.status === 'complete') return acc + m.weight;
-        if (m.status === 'in_progress') return acc + (m.weight * 0.3);
-        return acc;
-      }, 0) || 0;
+      const totalProgress = computeMilestoneProgress(allMilestones);
 
       await supabaseAdmin
         .from("hf_teams")
         .update({ 
-          ai_progress_score: Math.min(Math.round(totalProgress), 100),
+          ai_progress_score: totalProgress,
           ai_status_summary: lastReasoning
         })
         .eq("id", teamId);
@@ -493,14 +499,28 @@ export async function performDeepAudit(teamId: string, eventId: string, problemS
         .eq("team_id", teamId)
         .maybeSingle();
 
+    const alignmentScore = clampScore(evaluationRaw.alignment_score);
+    const executionScore = clampScore(evaluationRaw.execution_score);
+    const innovationScore = clampScore(evaluationRaw.innovation_score);
+    const technicalScore = clampScore(evaluationRaw.technical_score);
+    const totalScore = computeWeightedTotalScore(
+      {
+        alignment: alignmentScore,
+        execution: executionScore,
+        innovation: innovationScore,
+        technical: technicalScore,
+      },
+      rubric
+    );
+
     const resultPayload = {
         team_id: teamId,
         event_id: eventId,
-        alignment_score: evaluationRaw.alignment_score || 0,
-        execution_score: evaluationRaw.execution_score || 0,
-        innovation_score: evaluationRaw.innovation_score || 0,
-        technical_score: evaluationRaw.technical_score || 0,
-        total_score: evaluationRaw.total_weighted_score || evaluationRaw.total_score || 0,
+        alignment_score: alignmentScore,
+        execution_score: executionScore,
+        innovation_score: innovationScore,
+        technical_score: technicalScore,
+        total_score: totalScore,
         ai_justification: evaluationRaw.ai_justification || "No justification provided."
     };
 
@@ -673,13 +693,9 @@ export async function reAuditTeamWork(teamId: string) {
 
         // 5. Update Progress Score
         const { data: updatedMilestones } = await supabaseAdmin.from("hf_project_dna").select("weight, status").eq("team_id", teamId);
-        const totalProgress = updatedMilestones?.reduce((acc: number, m: any) => {
-            if (m.status === 'complete') return acc + m.weight;
-            if (m.status === 'in_progress') return acc + (m.weight * 0.3);
-            return acc;
-        }, 0) || 0;
+        const totalProgress = computeMilestoneProgress(updatedMilestones);
 
-        await supabaseAdmin.from("hf_teams").update({ ai_progress_score: Math.min(Math.round(totalProgress), 100) }).eq("id", teamId);
+        await supabaseAdmin.from("hf_teams").update({ ai_progress_score: totalProgress }).eq("id", teamId);
         console.log(`[RE_AUDIT] Progress score updated: ${totalProgress}%`);
 
         // 6. Run Deep Audit

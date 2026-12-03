@@ -1,45 +1,67 @@
 "use client";
 
 import { useEffect, useState, useCallback, useMemo } from "react";
-import { createClient } from "@/lib/supabase/client";
-import { 
-  Search, 
-  Terminal, 
-  Bell, 
-  LayoutDashboard, 
-  Users, 
-  Settings, 
-  ExternalLink, 
-  BarChart2, 
+import {
+  Search,
+  Terminal,
+  Bell,
+  LayoutDashboard,
+  ExternalLink,
+  BarChart2,
   CheckCircle,
   Trophy,
   Loader2,
   Save,
-  Clock,
   Zap,
-  Activity,
-  ArrowRight
+  FileText,
+  GitBranch,
+  AlertCircle
 } from "lucide-react";
-import { useParams, useRouter } from "next/navigation";
-import { Event, Team, TeamMember, Task } from "@/types/common";
-import { motion, AnimatePresence } from "framer-motion";
-import { useSession } from "next-auth/react";
+import { useParams } from "next/navigation";
+import { Event, Team, JudgingResult, DNAMilestone } from "@/types/common";
+import {
+  getEventJudgingViewData,
+  saveTeamJudgingScore,
+  runOrganizerTeamAudit
+} from "@/app/actions/dashboard";
+import { AuditReportModal } from "@/components/dashboard/audit-report-modal";
+import {
+  SCORE_MAX,
+  clampScore,
+  computeWeightedTotalScore,
+  formatRubricSummary,
+} from "@/lib/judging/scoring";
 
-interface JudgingResult {
-  team_id: string;
-  alignment_score: number;
-  execution_score: number;
-  innovation_score: number;
-  technical_score: number;
-  total_score: number;
-  ai_justification: string;
+function normalizeExternalUrl(raw?: string | null): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
+
+  const candidate = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)
+    ? trimmed
+    : `https://${trimmed}`;
+
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.toString();
+    }
+  } catch {
+    return null;
+  }
+
+  return null;
+}
+
+function getDocumentExtensionLabel(path?: string | null): string {
+  if (!path) return "PDF";
+  const ext = path.split(".").pop()?.trim().toUpperCase();
+  if (!ext || ext.length > 5) return "DOC";
+  return ext;
 }
 
 export default function JudgingPortalPage() {
   const params = useParams();
   const id = params.id as string;
-  const router = useRouter();
-  const { data: session } = useSession();
 
   const [viewMode, setViewMode] = useState<"SCORING" | "LEADERBOARD">("SCORING");
   const [event, setEvent] = useState<Event | null>(null);
@@ -48,6 +70,10 @@ export default function JudgingPortalPage() {
   const [searchTerm, setSearchTerm] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [auditing, setAuditing] = useState(false);
+  const [showEvidenceModal, setShowEvidenceModal] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   // Scoring State
   const [scores, setScores] = useState({
@@ -58,95 +84,146 @@ export default function JudgingPortalPage() {
   });
   const [notes, setNotes] = useState("");
   const [judgingResults, setJudgingResults] = useState<Record<string, JudgingResult>>({});
-  const [teamTasks, setTeamTasks] = useState<Record<string, Task[]>>({});
+  const [milestonesByTeam, setMilestonesByTeam] = useState<Record<string, DNAMilestone[]>>({});
+  const [signedSrsUrls, setSignedSrsUrls] = useState<Record<string, string>>({});
 
-  const supabase = createClient();
-
-  const fetchData = useCallback(async () => {
-    try {
-      const [eventRes, teamsRes, resultsRes, tasksRes] = await Promise.all([
-        supabase.from('hf_events').select('*').eq('id', id).single(),
-        supabase.from('hf_teams').select('*').eq('event_id', id).order('name', { ascending: true }),
-        supabase.from('hf_judging_results').select('*').eq('event_id', id),
-        supabase.from('hf_tasks').select('*').eq('event_id', id)
-      ]);
-
-      if (eventRes.error) throw eventRes.error;
-      setEvent(eventRes.data as Event);
-      setTeams(teamsRes.data || []);
-
-      const resultsMap: Record<string, JudgingResult> = {};
-      resultsRes.data?.forEach((r: any) => {
-        resultsMap[r.team_id] = r;
-      });
-      setJudgingResults(resultsMap);
-
-      const tasksMap: Record<string, Task[]> = {};
-      tasksRes.data?.forEach((t: any) => {
-        if (!tasksMap[t.team_id]) tasksMap[t.team_id] = [];
-        tasksMap[t.team_id].push(t);
-      });
-      setTeamTasks(tasksMap);
-
-      if (teamsRes.data?.[0] && !selectedTeamId) {
-        setSelectedTeamId(teamsRes.data[0].id);
+  const applyTeamFormState = useCallback(
+    (teamId: string | null, resultsMap: Record<string, JudgingResult>) => {
+      if (teamId && resultsMap[teamId]) {
+        const result = resultsMap[teamId];
+        setScores({
+          innovation: clampScore(result.innovation_score),
+          technicality: clampScore(result.technical_score),
+          pitch: clampScore(result.alignment_score),
+          execution: clampScore(result.execution_score),
+        });
+        setNotes(result.ai_justification || "");
+      } else {
+        setScores({ innovation: 0, technicality: 0, pitch: 0, execution: 0 });
+        setNotes("");
       }
-    } catch (error) {
-      console.error("DATA_FETCH_ERROR:", error);
-    } finally {
-      setLoading(false);
-    }
-  }, [id, supabase, selectedTeamId]);
+    },
+    []
+  );
+
+  const handleSelectTeam = useCallback(
+    (teamId: string) => {
+      setSelectedTeamId(teamId);
+      setErrorMessage(null);
+      setStatusMessage(null);
+      applyTeamFormState(teamId, judgingResults);
+    },
+    [applyTeamFormState, judgingResults]
+  );
+
+  const refreshData = useCallback(
+    async (preferredTeamId?: string) => {
+      const response = await getEventJudgingViewData(id);
+      if (!response.success) {
+        setErrorMessage(response.error);
+        return false;
+      }
+
+      setEvent(response.event);
+      setTeams(response.teams);
+      setJudgingResults(response.judgingResults);
+      setMilestonesByTeam(response.milestonesByTeam);
+      setSignedSrsUrls(response.signedSrsUrls);
+
+      const nextTeamId = preferredTeamId ?? selectedTeamId ?? response.teams[0]?.id ?? null;
+      setSelectedTeamId(nextTeamId);
+      applyTeamFormState(nextTeamId, response.judgingResults);
+      return true;
+    },
+    [id, selectedTeamId, applyTeamFormState]
+  );
 
   useEffect(() => {
-    fetchData();
-  }, [fetchData]);
+    let active = true;
 
-  const selectedTeam = useMemo(() => teams.find(t => t.id === selectedTeamId), [teams, selectedTeamId]);
+    async function loadInitial() {
+      try {
+        const response = await getEventJudgingViewData(id);
+        if (!active) return;
 
-  useEffect(() => {
-    if (selectedTeamId && judgingResults[selectedTeamId]) {
-      const r = judgingResults[selectedTeamId];
-      setScores({
-        innovation: r.innovation_score || 0,
-        technicality: r.technical_score || 0,
-        pitch: r.alignment_score || 0,
-        execution: r.execution_score || 0
-      });
-      setNotes(r.ai_justification || "");
-    } else {
-      setScores({ innovation: 0, technicality: 0, pitch: 0, execution: 0 });
-      setNotes("");
+        if (!response.success) {
+          setErrorMessage(response.error);
+          return;
+        }
+
+        setEvent(response.event);
+        setTeams(response.teams);
+        setJudgingResults(response.judgingResults);
+        setMilestonesByTeam(response.milestonesByTeam);
+        setSignedSrsUrls(response.signedSrsUrls);
+        setErrorMessage(null);
+
+        const initialTeamId = response.teams[0]?.id ?? null;
+        setSelectedTeamId(initialTeamId);
+        applyTeamFormState(initialTeamId, response.judgingResults);
+      } catch (error) {
+        if (active) {
+          setErrorMessage(error instanceof Error ? error.message : "Failed to load judging data.");
+        }
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
+      }
     }
-  }, [selectedTeamId, judgingResults]);
+
+    void loadInitial();
+    return () => {
+      active = false;
+    };
+  }, [id, applyTeamFormState]);
+
+  const selectedTeam = useMemo(() => teams.find((t) => t.id === selectedTeamId), [teams, selectedTeamId]);
 
   const handleSaveScore = async () => {
     if (!selectedTeamId) return;
     setSaving(true);
-    const total = scores.innovation + scores.technicality + scores.pitch + scores.execution;
-    
-    const payload = {
-        team_id: selectedTeamId,
-        event_id: id,
-        innovation_score: scores.innovation,
-        technical_score: scores.technicality,
-        alignment_score: scores.pitch,
-        execution_score: scores.execution,
-        total_score: total,
-        ai_justification: notes
-    };
+    setErrorMessage(null);
+    setStatusMessage(null);
 
-    // Attempting upsert with explicit team_id conflict handling
-    const { error } = await supabase.from('hf_judging_results').upsert(payload, { onConflict: 'team_id' });
-    
-    if (error) {
-        console.error("SAVE_ERROR_DETAILS:", error);
-        alert("SAVE_ERROR: " + error.message + " (Check RLS Policies or DB Constraints)");
+    const response = await saveTeamJudgingScore({
+      eventId: id,
+      teamId: selectedTeamId,
+      innovation: scores.innovation,
+      technicality: scores.technicality,
+      pitch: scores.pitch,
+      execution: scores.execution,
+      notes,
+    });
+
+    if (!response.success) {
+      setErrorMessage(`SAVE_ERROR: ${response.error}`);
     } else {
-        await fetchData();
-        alert("SCORE_COMMITTED: Registry updated.");
+      await refreshData(selectedTeamId);
+      setStatusMessage("SCORE_COMMITTED: Registry updated.");
     }
     setSaving(false);
+  };
+
+  const handleAutoPulseAudit = async () => {
+    if (!selectedTeamId) return;
+    setAuditing(true);
+    setErrorMessage(null);
+    setStatusMessage(null);
+
+    try {
+      const response = await runOrganizerTeamAudit(id, selectedTeamId);
+      if (!response.success) {
+        setErrorMessage(response.error || "Auto-Pulse Audit failed.");
+      } else {
+        await refreshData(selectedTeamId);
+        setStatusMessage("AUTO_PULSE_COMPLETE: AI telemetry & scores synced.");
+      }
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : "Auto-Pulse Audit failed.");
+    } finally {
+      setAuditing(false);
+    }
   };
 
   const filteredTeams = teams.filter(t => t.name.toLowerCase().includes(searchTerm.toLowerCase()));
@@ -203,12 +280,38 @@ export default function JudgingPortalPage() {
           </div>
           <div className="flex items-center gap-4 border-l border-white/10 pl-4 lg:pl-6">
             <div className="h-8 w-8 rounded-full border border-primary/50 overflow-hidden bg-primary/10 flex items-center justify-center text-primary font-bold text-xs shrink-0">SA</div>
-            <button className="bg-primary text-black px-4 lg:px-6 py-3 font-bold text-[9px] lg:text-[10px] uppercase tracking-widest rounded-xl shadow-lg hover:shadow-primary/20 active:opacity-80 transition-all whitespace-nowrap">
-                Submit Final Scores
+            <button
+              onClick={() => void handleSaveScore()}
+              disabled={!selectedTeamId || saving}
+              className="bg-primary text-black px-4 lg:px-6 py-3 font-bold text-[9px] lg:text-[10px] uppercase tracking-widest rounded-xl shadow-lg hover:shadow-primary/20 active:opacity-80 disabled:opacity-40 transition-all whitespace-nowrap"
+            >
+                {saving ? "Saving..." : "Submit Final Scores"}
             </button>
           </div>
         </div>
       </header>
+
+      {(errorMessage || statusMessage) && (
+        <div className={`px-6 py-3 border-b text-xs font-mono uppercase tracking-wider flex items-center justify-between gap-4 ${
+          errorMessage
+            ? "bg-red-500/10 border-red-500/30 text-red-300"
+            : "bg-secondary/10 border-secondary/30 text-secondary"
+        }`}>
+          <div className="flex items-center gap-2">
+            {errorMessage ? <AlertCircle size={14} /> : <CheckCircle size={14} />}
+            <span>{errorMessage || statusMessage}</span>
+          </div>
+          <button
+            onClick={() => {
+              setErrorMessage(null);
+              setStatusMessage(null);
+            }}
+            className="text-white/50 hover:text-white text-[10px] font-bold"
+          >
+            DISMISS
+          </button>
+        </div>
+      )}
 
       {/* Main Canvas */}
       <main className="flex-1 flex flex-col lg:flex-row overflow-hidden relative">
@@ -232,7 +335,7 @@ export default function JudgingPortalPage() {
                 {filteredTeams.map((team) => (
                   <div 
                     key={team.id}
-                    onClick={() => setSelectedTeamId(team.id)}
+                    onClick={() => handleSelectTeam(team.id)}
                     className={`p-4 rounded-2xl border transition-all cursor-pointer group relative overflow-hidden ${selectedTeamId === team.id ? 'bg-[#201f20] border-primary/40 shadow-2xl' : 'bg-transparent border-white/5 hover:border-white/20'}`}
                   >
                     {selectedTeamId === team.id && <div className="absolute left-0 top-0 bottom-0 w-1 bg-primary"></div>}
@@ -265,7 +368,7 @@ export default function JudgingPortalPage() {
                 <>
                   {/* Detail Header */}
                   <div className="p-10 border-b border-white/5 bg-gradient-to-b from-primary/5 to-transparent">
-                    <div className="flex justify-between items-end">
+                    <div className="flex flex-col xl:flex-row justify-between items-start xl:items-end gap-6">
                       <div>
                         <div className="flex items-center gap-4 mb-3">
                           <h2 className="text-5xl font-black text-white italic tracking-tighter uppercase">{selectedTeam.name}</h2>
@@ -275,9 +378,79 @@ export default function JudgingPortalPage() {
                           {selectedTeam.ai_status_summary || "Full-scale decentralized architecture implementation focusing on performance and security metrics."}
                         </p>
                       </div>
-                      <button className="flex items-center gap-2 bg-white/5 hover:bg-white/10 px-6 py-4 rounded-2xl border border-white/10 transition-all font-bold text-[10px] uppercase tracking-[0.2em]">
-                        <ExternalLink size={14} /> VIEW DEPLOYED APP
-                      </button>
+                      <div className="flex flex-wrap items-center gap-3 shrink-0">
+                        {(() => {
+                          const deployedUrl = normalizeExternalUrl(selectedTeam.deployment_url);
+                          const srsSignedUrl = signedSrsUrls[selectedTeam.id];
+                          const docExtLabel = getDocumentExtensionLabel(selectedTeam.srs_document_path);
+                          const repoUrl = normalizeExternalUrl(selectedTeam.repo_url);
+
+                          return (
+                            <>
+                              {deployedUrl ? (
+                                <a
+                                  href={deployedUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="flex items-center gap-2 bg-primary/15 hover:bg-primary/25 text-primary px-5 py-3.5 rounded-2xl border border-primary/30 transition-all font-bold text-[10px] uppercase tracking-[0.2em]"
+                                >
+                                  <ExternalLink size={14} /> VIEW DEPLOYED APP
+                                </a>
+                              ) : (
+                                <span
+                                  title="Team has not configured a live deployment URL"
+                                  className="flex items-center gap-2 bg-white/[0.02] text-white/25 px-5 py-3.5 rounded-2xl border border-white/5 font-bold text-[10px] uppercase tracking-[0.2em] cursor-not-allowed"
+                                >
+                                  <ExternalLink size={14} /> No Deployed App
+                                </span>
+                              )}
+
+                              {srsSignedUrl ? (
+                                <a
+                                  href={srsSignedUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="flex items-center gap-2 bg-white/5 hover:bg-white/10 text-white px-5 py-3.5 rounded-2xl border border-white/10 transition-all font-bold text-[10px] uppercase tracking-[0.2em]"
+                                >
+                                  <FileText size={14} className="text-secondary" /> View Project {docExtLabel}
+                                </a>
+                              ) : selectedTeam.srs_document_path ? (
+                                <span
+                                  title="Document path exists, but signed URL could not be generated"
+                                  className="flex items-center gap-2 bg-amber-500/10 text-amber-300/70 px-5 py-3.5 rounded-2xl border border-amber-500/20 font-bold text-[10px] uppercase tracking-[0.2em] cursor-not-allowed"
+                                >
+                                  <FileText size={14} /> {docExtLabel} Unavailable
+                                </span>
+                              ) : (
+                                <span
+                                  title="Team has not uploaded a Project DNA document"
+                                  className="flex items-center gap-2 bg-white/[0.02] text-white/25 px-5 py-3.5 rounded-2xl border border-white/5 font-bold text-[10px] uppercase tracking-[0.2em] cursor-not-allowed"
+                                >
+                                  <FileText size={14} /> No Project PDF
+                                </span>
+                              )}
+
+                              {repoUrl ? (
+                                <a
+                                  href={repoUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="flex items-center gap-2 bg-white/5 hover:bg-white/10 text-white/80 hover:text-white px-5 py-3.5 rounded-2xl border border-white/10 transition-all font-bold text-[10px] uppercase tracking-[0.2em]"
+                                >
+                                  <GitBranch size={14} /> View Repo
+                                </a>
+                              ) : (
+                                <span
+                                  title="Team has not linked a GitHub repository"
+                                  className="flex items-center gap-2 bg-white/[0.02] text-white/25 px-5 py-3.5 rounded-2xl border border-white/5 font-bold text-[10px] uppercase tracking-[0.2em] cursor-not-allowed"
+                                >
+                                  <GitBranch size={14} /> No Repo
+                                </span>
+                              )}
+                            </>
+                          );
+                        })()}
+                      </div>
                     </div>
                   </div>
 
@@ -299,7 +472,7 @@ export default function JudgingPortalPage() {
                           <span className="block text-[9px] font-bold text-white/20 mb-2 uppercase tracking-widest">PROGRESS PULSE</span>
                           <div className="flex flex-col gap-2">
                             <div className="flex items-baseline gap-2">
-                              <span className="text-4xl font-black text-white italic tracking-tighter">{selectedTeam.ai_progress_score}%</span>
+                              <span className="text-4xl font-black text-white italic tracking-tighter">{selectedTeam.ai_progress_score ?? 0}%</span>
                               <span className="text-secondary text-[9px] font-bold uppercase tracking-widest">STABLE</span>
                             </div>
                             <div className="h-4 flex items-end gap-1">
@@ -313,9 +486,9 @@ export default function JudgingPortalPage() {
                           <span className="block text-[9px] font-bold text-white/20 mb-2 uppercase tracking-widest">TASK COMPLETION</span>
                           <div className="flex items-center gap-4 h-10">
                             <div className="flex-1 h-2 bg-white/5 rounded-full overflow-hidden">
-                              <div className="h-full bg-gradient-to-r from-primary to-secondary transition-all duration-1000" style={{ width: `${selectedTeam.ai_progress_score}%` }}></div>
+                              <div className="h-full bg-gradient-to-r from-primary to-secondary transition-all duration-1000" style={{ width: `${Math.max(0, Math.min(100, selectedTeam.ai_progress_score ?? 0))}%` }}></div>
                             </div>
-                            <span className="text-white font-mono text-sm font-bold">{selectedTeam.ai_progress_score}%</span>
+                            <span className="text-white font-mono text-sm font-bold">{selectedTeam.ai_progress_score ?? 0}%</span>
                           </div>
                         </div>
                       </div>
@@ -324,16 +497,16 @@ export default function JudgingPortalPage() {
                     {/* Weighted Matrix */}
                     <div className="col-span-8 space-y-8">
                       <div className="bg-white/[0.02] border border-white/5 p-8 rounded-[2rem] space-y-10 shadow-xl">
-                        <div className="flex items-center justify-between">
+                        <div className="flex items-center justify-between gap-4">
                           <h3 className="text-[10px] font-black text-white uppercase tracking-[0.4em]">WEIGHTED SCORING MATRIX</h3>
-                          <span className="text-[9px] font-mono text-white/20 uppercase tracking-widest font-bold italic">Config: 33%_BALANCED_SPLIT</span>
+                          <span className="text-[9px] font-mono text-white/30 uppercase tracking-widest font-bold italic">{formatRubricSummary(event?.judging_rubric)}</span>
                         </div>
                         
                         <div className="space-y-10">
-                          <Slider label="INNOVATION" value={scores.innovation} onChange={(v) => setScores({...scores, innovation: v})} />
-                          <Slider label="TECHNICALITY" value={scores.technicality} onChange={(v) => setScores({...scores, technicality: v})} />
-                          <Slider label="EXECUTION" value={scores.execution} onChange={(v) => setScores({...scores, execution: v})} />
-                          <Slider label="PITCH & PRESENTATION" value={scores.pitch} onChange={(v) => setScores({...scores, pitch: v})} />
+                          <Slider label="INNOVATION" value={scores.innovation} onChange={(v) => setScores((prev) => ({ ...prev, innovation: clampScore(v) }))} />
+                          <Slider label="TECHNICALITY" value={scores.technicality} onChange={(v) => setScores((prev) => ({ ...prev, technicality: clampScore(v) }))} />
+                          <Slider label="EXECUTION" value={scores.execution} onChange={(v) => setScores((prev) => ({ ...prev, execution: clampScore(v) }))} />
+                          <Slider label="PITCH & PRESENTATION" value={scores.pitch} onChange={(v) => setScores((prev) => ({ ...prev, pitch: clampScore(v) }))} />
                         </div>
                       </div>
 
@@ -358,11 +531,19 @@ export default function JudgingPortalPage() {
                           <div className="h-1 w-12 bg-primary/40 mx-auto rounded-full"></div>
                         </div>
 
-                        <div className="relative">
-                          <span className="text-9xl font-black leading-none text-transparent bg-clip-text bg-gradient-to-br from-primary via-white to-secondary italic tracking-tighter">
-                            {(scores.innovation + scores.technicality + scores.pitch + scores.execution).toFixed(1)}
+                        <div className="relative inline-flex items-start">
+                          <span className="text-7xl xl:text-8xl font-black leading-none text-transparent bg-clip-text bg-gradient-to-br from-primary via-white to-secondary italic tracking-tighter">
+                            {computeWeightedTotalScore(
+                              {
+                                alignment: scores.pitch,
+                                execution: scores.execution,
+                                innovation: scores.innovation,
+                                technical: scores.technicality,
+                              },
+                              event?.judging_rubric
+                            ).toFixed(1)}
                           </span>
-                          <span className="absolute -top-6 -right-12 text-primary/40 font-black text-2xl italic">/40</span>
+                          <span className="text-primary/40 font-black text-xl italic mt-1 ml-1">/100</span>
                         </div>
 
                         <div className="mt-12 flex flex-col gap-6 w-full relative z-10">
@@ -384,11 +565,22 @@ export default function JudgingPortalPage() {
                       {/* Quick Actions */}
                       <div className="bg-white/[0.02] border border-white/5 p-8 rounded-[2rem] flex flex-col gap-4">
                          <h4 className="text-[10px] font-black text-white/40 uppercase tracking-widest mb-2">Evaluator Tools</h4>
-                         <button className="w-full py-4 bg-white/5 hover:bg-white/10 text-white/60 font-bold text-[10px] uppercase tracking-widest rounded-xl transition-all border border-white/5 flex items-center justify-center gap-2">
-                            <Zap size={14}/> Auto-Pulse Audit
+                         <button
+                           onClick={() => void handleAutoPulseAudit()}
+                           disabled={auditing}
+                           className="w-full py-4 bg-white/5 hover:bg-white/10 disabled:opacity-50 text-white/80 font-bold text-[10px] uppercase tracking-widest rounded-xl transition-all border border-white/10 flex items-center justify-center gap-2 cursor-pointer"
+                         >
+                           {auditing ? (
+                             <><Loader2 className="animate-spin" size={14} /> Running Audit...</>
+                           ) : (
+                             <><Zap size={14} className="text-primary" /> Auto-Pulse Audit</>
+                           )}
                          </button>
-                         <button className="w-full py-4 bg-white/5 hover:bg-white/10 text-white/60 font-bold text-[10px] uppercase tracking-widest rounded-xl transition-all border border-white/5 flex items-center justify-center gap-2">
-                            <ExternalLink size={14}/> Review DNA Evidence
+                         <button
+                           onClick={() => setShowEvidenceModal(true)}
+                           className="w-full py-4 bg-white/5 hover:bg-white/10 text-white/80 font-bold text-[10px] uppercase tracking-widest rounded-xl transition-all border border-white/10 flex items-center justify-center gap-2 cursor-pointer"
+                         >
+                           <FileText size={14} className="text-secondary" /> Review DNA Evidence
                          </button>
                       </div>
                     </div>
@@ -430,7 +622,7 @@ export default function JudgingPortalPage() {
                   </thead>
                   <tbody className="divide-y divide-white/5 font-sans">
                     {leaderboardTeams.slice(3).map((team, index) => (
-                      <tr key={team.id} className="hover:bg-white/[0.02] transition-colors group cursor-pointer" onClick={() => { setSelectedTeamId(team.id); setViewMode("SCORING"); }}>
+                      <tr key={team.id} className="hover:bg-white/[0.02] transition-colors group cursor-pointer" onClick={() => { handleSelectTeam(team.id); setViewMode("SCORING"); }}>
                         <td className="px-10 py-6 font-mono text-primary font-bold text-sm tracking-widest italic">#{String(index + 4).padStart(2, '0')}</td>
                         <td className="px-10 py-6">
                             <span className="text-white font-black uppercase italic text-sm tracking-tight group-hover:text-primary transition-colors">{team.name}</span>
@@ -443,7 +635,7 @@ export default function JudgingPortalPage() {
                           </span>
                         </td>
                         <td className="px-10 py-6 text-right font-black text-white italic text-xl tracking-tighter">
-                            {(judgingResults[team.id]?.total_score || 0).toFixed(1)}
+                            {clampScore(judgingResults[team.id]?.total_score ?? 0).toFixed(1)} <span className="text-[10px] text-white/30 font-mono not-italic">/100</span>
                         </td>
                       </tr>
                     ))}
@@ -470,26 +662,35 @@ export default function JudgingPortalPage() {
           <span className="text-white/10 italic">HF-KRNL-V4.5</span>
         </div>
       </footer>
+
+      <AuditReportModal
+        isOpen={showEvidenceModal}
+        onClose={() => setShowEvidenceModal(false)}
+        team={selectedTeam || null}
+        results={selectedTeam ? (judgingResults[selectedTeam.id] ?? null) : null}
+        milestones={selectedTeam ? (milestonesByTeam[selectedTeam.id] ?? []) : []}
+      />
     </div>
   );
 }
 
-function Slider({ label, value, onChange }: { label: string, value: number, onChange: (v: number) => void }) {
+function Slider({ label, value, max = SCORE_MAX, onChange }: { label: string, value: number, max?: number, onChange: (v: number) => void }) {
+  const safeValue = clampScore(value, max);
   return (
     <div className="space-y-4">
       <div className="flex justify-between items-end">
         <label className="text-[10px] font-black text-white/60 uppercase tracking-widest italic">{label}</label>
         <div className="flex items-baseline gap-1">
-            <span className="text-2xl font-black text-primary italic tracking-tighter">{value.toFixed(1)}</span>
-            <span className="text-[10px] text-white/20 font-mono">/10</span>
+            <span className="text-2xl font-black text-primary italic tracking-tighter">{safeValue.toFixed(1)}</span>
+            <span className="text-[10px] text-white/20 font-mono">/{max}</span>
         </div>
       </div>
       <input 
         className="w-full h-1 bg-white/5 rounded-full appearance-none cursor-pointer accent-primary hover:accent-white transition-all shadow-[inset_0_0_5px_rgba(0,0,0,0.5)]" 
-        max="10" min="0" step="0.5" 
+        max={max} min={0} step="0.5" 
         type="range" 
-        value={value}
-        onChange={(e) => onChange(parseFloat(e.target.value))}
+        value={safeValue}
+        onChange={(e) => onChange(clampScore(parseFloat(e.target.value), max))}
       />
     </div>
   );
@@ -498,7 +699,7 @@ function Slider({ label, value, onChange }: { label: string, value: number, onCh
 function PodiumItem({ team, rank, score }: { team: Team, rank: 1 | 2 | 3, score: number }) {
   const isGold = rank === 1;
   const isSilver = rank === 2;
-  const isBronze = rank === 3;
+  const safeScore = clampScore(score);
 
   return (
     <div className={`flex flex-col items-center group ${isGold ? 'order-1 md:order-2' : isSilver ? 'order-2 md:order-1' : 'order-3'}`}>
@@ -511,7 +712,7 @@ function PodiumItem({ team, rank, score }: { team: Team, rank: 1 | 2 | 3, score:
       <div className={`w-48 transition-all duration-700 rounded-t-[2.5rem] flex flex-col items-center justify-end p-8 ${isGold ? 'h-72 bg-gradient-to-t from-amber-400/20 to-transparent border border-amber-400/30 shadow-[0_0_50px_rgba(251,191,36,0.1)] group-hover:h-80' : isSilver ? 'h-56 bg-white/5 border border-white/10 group-hover:h-64' : 'h-40 bg-white/5 border border-white/10 group-hover:h-48'}`}>
         <span className={`text-7xl font-black leading-none mb-2 italic ${isGold ? 'text-amber-400' : isSilver ? 'text-slate-400' : 'text-orange-800'}`}>{rank}</span>
         <p className="text-[11px] font-black text-white text-center uppercase tracking-[0.2em] italic truncate w-full">{team.name}</p>
-        <p className={`text-[10px] font-bold mt-2 ${isGold ? 'text-amber-400' : 'text-white/40'}`}>{(score || 0).toFixed(1)} PTS</p>
+        <p className={`text-[10px] font-bold mt-2 ${isGold ? 'text-amber-400' : 'text-white/40'}`}>{safeScore.toFixed(1)} / 100 PTS</p>
       </div>
     </div>
   );

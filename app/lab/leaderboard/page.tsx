@@ -19,6 +19,7 @@ import {
 import { getLabSession } from "@/app/actions/lab-auth";
 import { AuditReportModal } from "@/components/dashboard/audit-report-modal";
 import { TeamDetailsModal } from "@/components/dashboard/team-details-modal";
+import { clampScore, normalizeJudgingResult } from "@/lib/judging/scoring";
 import { motion, AnimatePresence } from "framer-motion";
 
 interface LeaderboardTeam {
@@ -114,23 +115,27 @@ export default function ParticipantLeaderboardPage() {
       setMyTeamData(teamData);
       const eventId = teamData.event_id;
 
-      const [teamsRes, resultsRes, telemetryRes, membersRes] = await Promise.all([
+      const [teamsRes, resultsRes, telemetryRes, membersRes, eventRes] = await Promise.all([
         supabase.from('hf_teams').select('*').eq('event_id', eventId).order('ai_progress_score', { ascending: false }),
         supabase.from('hf_judging_results').select('*').eq('event_id', eventId),
         supabase.from('hf_telemetry_logs').select('*, hf_teams(name)').eq('team_id', session.teamId).order('created_at', { ascending: false }).limit(15),
-        supabase.from('hf_team_members').select('*').eq('team_id', session.teamId)
+        supabase.from('hf_team_members').select('*').eq('team_id', session.teamId),
+        supabase.from('hf_events').select('judging_rubric').eq('id', eventId).maybeSingle(),
       ]);
 
       setMembers(membersRes.data || []);
 
+      const eventRubric = (eventRes.data?.judging_rubric as Record<string, number> | null | undefined) ?? null;
       const resultsMap: Record<string, any> = {};
-      resultsRes.data?.forEach((r: any) => { resultsMap[r.team_id] = r; });
+      resultsRes.data?.forEach((r: any) => {
+        resultsMap[r.team_id] = normalizeJudgingResult(r, eventRubric);
+      });
 
       const mappedTeams: LeaderboardTeam[] = (teamsRes.data || []).map((t: any) => ({
         id: t.id,
         name: t.name,
         readable_id: t.readable_id,
-        ai_progress_score: t.ai_progress_score || 0,
+        ai_progress_score: clampScore(t.ai_progress_score || 0, 100),
         ai_status_summary: t.ai_status_summary,
         showcase_audit: t.showcase_audit,
         total_score: resultsMap[t.id]?.total_score,
@@ -142,8 +147,8 @@ export default function ParticipantLeaderboardPage() {
       }));
 
       mappedTeams.sort((a, b) => {
-        const scoreA = a.total_score || 0;
-        const scoreB = b.total_score || 0;
+        const scoreA = a.total_score ?? 0;
+        const scoreB = b.total_score ?? 0;
         if (scoreB !== scoreA) return scoreB - scoreA;
         return b.ai_progress_score - a.ai_progress_score;
       });
@@ -163,7 +168,10 @@ export default function ParticipantLeaderboardPage() {
 
   const top3 = useMemo(() => teams.slice(0, 3), [teams]);
   const listTeams = useMemo(() => teams.slice(3), [teams]);
-  const showcasedTeams = useMemo(() => teams.filter(t => t.showcase_audit && t.total_score), [teams]);
+  const showcasedTeams = useMemo(
+    () => teams.filter(t => t.showcase_audit && t.total_score !== undefined && t.total_score !== null),
+    [teams]
+  );
 
   const [auditingId, setAuditingId] = useState<string | null>(null);
   const handleDeepAudit = async (team: any) => {
@@ -245,7 +253,7 @@ export default function ParticipantLeaderboardPage() {
                     <div className="flex justify-between items-start">
                         <div className="space-y-1">
                             <p className="text-[11px] font-black text-white uppercase tracking-tight truncate w-40">{team.name}</p>
-                            <p className="text-[9px] text-secondary font-bold uppercase tracking-tighter">Technical_Score: {team.total_score}</p>
+                            <p className="text-[9px] text-secondary font-bold uppercase tracking-tighter">Technical_Score: {team.total_score?.toFixed(1)} / 100</p>
                         </div>
                         <div className="flex gap-1.5">
                             <button onClick={() => handleViewReport(team)} className="p-2 bg-white/5 rounded-lg hover:bg-secondary/20 transition-colors group/eye" title="View Audit Report">
@@ -301,7 +309,9 @@ export default function ParticipantLeaderboardPage() {
                                 </div>
                             </div>
                             <h3 className="text-3xl font-black text-white uppercase italic tracking-tighter truncate w-72">{top3[0].name}</h3>
-                            <p className="text-amber-400 font-black text-xs uppercase tracking-[0.2em] mt-1">Global Standing: {top3[0].total_score || "--"}</p>
+                            <p className="text-amber-400 font-black text-xs uppercase tracking-[0.2em] mt-1">
+                                Global Standing: {top3[0].total_score !== undefined && top3[0].total_score !== null ? `${top3[0].total_score.toFixed(1)} / 100` : "--"}
+                            </p>
                         </div>
                         <div className={`w-full h-[300px] bg-gradient-to-b from-amber-400/20 to-transparent border-t-4 border-amber-400/50 backdrop-blur-xl rounded-t-[2.5rem] flex flex-col items-center pt-10 relative group overflow-hidden shadow-[0_-20px_100px_rgba(251,191,36,0.05)] ${top3[0].id === myTeamId ? 'ring-2 ring-secondary/40' : ''}`}>
                             {top3[0].id === myTeamId && <div className="absolute top-4 right-4"><Star size={16} className="text-secondary fill-secondary" /></div>}
@@ -350,7 +360,7 @@ export default function ParticipantLeaderboardPage() {
                 <tbody className="divide-y divide-white/5 font-mono">
                     {listTeams.map((team, index) => {
                     const isMyTeam = team.id === myTeamId;
-                    const isAudited = !!team.total_score;
+                    const isAudited = team.total_score !== undefined && team.total_score !== null;
                     return (
                         <tr key={team.id} className={`transition-all group ${isMyTeam ? 'bg-secondary/[0.03]' : 'hover:bg-white/[0.01]'}`}>
                         <td className="px-10 py-6">
@@ -373,14 +383,14 @@ export default function ParticipantLeaderboardPage() {
                         <td className="px-10 py-6 min-w-[200px]">
                             <div className="flex items-center gap-4">
                                 <div className="flex-1 bg-white/5 h-1 rounded-full overflow-hidden">
-                                    <div className="bg-secondary h-full transition-all duration-1000" style={{ width: `${team.ai_progress_score}%` }} />
+                                    <div className="bg-secondary h-full transition-all duration-1000" style={{ width: `${clampScore(team.ai_progress_score, 100)}%` }} />
                                 </div>
-                                <span className="text-[10px] font-black text-secondary/70">{team.ai_progress_score}%</span>
+                                <span className="text-[10px] font-black text-secondary/70">{clampScore(team.ai_progress_score, 100)}%</span>
                             </div>
                         </td>
                         <td className="px-10 py-6">
-                            {team.total_score ? (
-                                <div className="text-xl font-black text-white italic">{team.total_score}</div>
+                            {isAudited ? (
+                                <div className="text-xl font-black text-white italic">{team.total_score!.toFixed(1)} <span className="text-[10px] text-white/30 not-italic">/100</span></div>
                             ) : (
                                 <span className="text-[9px] text-white/10 uppercase font-bold italic">Processing...</span>
                             )}

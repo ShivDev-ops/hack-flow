@@ -4,6 +4,167 @@ const ZIP_EOCD_SIG = 0x06054b50;
 const ZIP_CD_SIG = 0x02014b50;
 const ZIP_LOCAL_SIG = 0x04034b50;
 
+interface Matrix2DLike {
+  a: number;
+  b: number;
+  c: number;
+  d: number;
+  e: number;
+  f: number;
+}
+
+/**
+ * Pure-JS 2D DOMMatrix polyfill for headless/serverless Node runtimes where
+ * `@napi-rs/canvas` is unavailable.
+ */
+class PolyfillDOMMatrix implements Matrix2DLike {
+  a = 1;
+  b = 0;
+  c = 0;
+  d = 1;
+  e = 0;
+  f = 0;
+  is2D = true;
+
+  constructor(init?: number[] | string) {
+    if (Array.isArray(init) && init.length >= 6) {
+      [this.a, this.b, this.c, this.d, this.e, this.f] = init;
+    }
+  }
+
+  get isIdentity(): boolean {
+    return (
+      this.a === 1 &&
+      this.b === 0 &&
+      this.c === 0 &&
+      this.d === 1 &&
+      this.e === 0 &&
+      this.f === 0
+    );
+  }
+
+  private clone(): PolyfillDOMMatrix {
+    return new PolyfillDOMMatrix([this.a, this.b, this.c, this.d, this.e, this.f]);
+  }
+
+  multiplySelf(other: Matrix2DLike): this {
+    const { a, b, c, d, e, f } = this;
+    this.a = a * other.a + c * other.b;
+    this.b = b * other.a + d * other.b;
+    this.c = a * other.c + c * other.d;
+    this.d = b * other.c + d * other.d;
+    this.e = a * other.e + c * other.f + e;
+    this.f = b * other.e + d * other.f + f;
+    return this;
+  }
+
+  preMultiplySelf(other: Matrix2DLike): this {
+    const next = new PolyfillDOMMatrix([
+      other.a,
+      other.b,
+      other.c,
+      other.d,
+      other.e,
+      other.f,
+    ]).multiplySelf(this);
+    this.a = next.a;
+    this.b = next.b;
+    this.c = next.c;
+    this.d = next.d;
+    this.e = next.e;
+    this.f = next.f;
+    return this;
+  }
+
+  translate(tx = 0, ty = 0): PolyfillDOMMatrix {
+    return this.clone().multiplySelf({ a: 1, b: 0, c: 0, d: 1, e: tx, f: ty });
+  }
+
+  scale(sx = 1, sy = sx): PolyfillDOMMatrix {
+    return this.clone().multiplySelf({ a: sx, b: 0, c: 0, d: sy, e: 0, f: 0 });
+  }
+
+  invertSelf(): this {
+    const det = this.a * this.d - this.b * this.c;
+    if (!det) {
+      this.a = NaN;
+      this.b = NaN;
+      this.c = NaN;
+      this.d = NaN;
+      this.e = NaN;
+      this.f = NaN;
+      return this;
+    }
+    const { a, b, c, d, e, f } = this;
+    this.a = d / det;
+    this.b = -b / det;
+    this.c = -c / det;
+    this.d = a / det;
+    this.e = (c * f - d * e) / det;
+    this.f = (b * e - a * f) / det;
+    return this;
+  }
+
+  transformPoint(point?: { x?: number; y?: number }): {
+    x: number;
+    y: number;
+    z: number;
+    w: number;
+  } {
+    const px = point?.x ?? 0;
+    const py = point?.y ?? 0;
+    return {
+      x: this.a * px + this.c * py + this.e,
+      y: this.b * px + this.d * py + this.f,
+      z: 0,
+      w: 1,
+    };
+  }
+}
+
+class PolyfillImageData {
+  data: Uint8ClampedArray;
+  width: number;
+  height: number;
+
+  constructor(dataOrWidth: Uint8ClampedArray | number, widthOrHeight: number, height?: number) {
+    if (typeof dataOrWidth === "number") {
+      this.width = dataOrWidth;
+      this.height = widthOrHeight;
+      this.data = new Uint8ClampedArray(this.width * this.height * 4);
+    } else {
+      this.data = dataOrWidth;
+      this.width = widthOrHeight;
+      this.height = height ?? Math.floor(dataOrWidth.length / (4 * Math.max(1, widthOrHeight)));
+    }
+  }
+}
+
+class PolyfillPath2D {
+  addPath(): void {}
+}
+
+function ensurePdfNodeGlobals(): void {
+  const g = globalThis as Record<string, unknown>;
+  if (typeof g.DOMMatrix === "undefined") {
+    g.DOMMatrix = PolyfillDOMMatrix;
+  }
+  if (typeof g.ImageData === "undefined") {
+    g.ImageData = PolyfillImageData;
+  }
+  if (typeof g.Path2D === "undefined") {
+    g.Path2D = PolyfillPath2D;
+  }
+}
+
+async function ensurePdfWorkerReady(): Promise<void> {
+  const g = globalThis as Record<string, unknown>;
+  const existing = g.pdfjsWorker as { WorkerMessageHandler?: unknown } | undefined;
+  if (!existing?.WorkerMessageHandler) {
+    g.pdfjsWorker = await import("pdfjs-dist/legacy/build/pdf.worker.mjs");
+  }
+}
+
 function decodeXmlEntities(text: string): string {
   return text
     .replace(/&#x([0-9a-fA-F]+);/g, (_, hex: string) =>
@@ -130,6 +291,8 @@ export async function extractTextFromDocument(
   }
 
   if (ext === "pdf" || isPdfMagic) {
+    ensurePdfNodeGlobals();
+    await ensurePdfWorkerReady();
     const { PDFParse } = await import("pdf-parse");
     const parser = new PDFParse({ data: new Uint8Array(fileData) });
     try {
