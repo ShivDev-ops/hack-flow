@@ -70,10 +70,10 @@ export default function ConfigSysPage() {
         <div>
           <div className="flex items-center gap-3 mb-2">
             <div className="w-2 h-2 bg-secondary rounded-full pulse-emerald shadow-[0_0_10px_#4edea3]" />
-            <span className="text-[11px] font-black text-secondary uppercase tracking-[0.4em] font-label-caps">System_Validator // Monitoring</span>
+            <span className="text-xs font-bold text-secondary uppercase tracking-wider">Validation & Status Monitoring</span>
           </div>
-          <h1 className="text-5xl font-black text-white uppercase italic tracking-tighter leading-none">
-            Config <span className="text-white/20">System</span>
+          <h1 className="text-4xl md:text-5xl font-black text-white uppercase tracking-tight leading-none">
+            Task <span className="text-white/40">Validation</span>
           </h1>
         </div>
       </header>

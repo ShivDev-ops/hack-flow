@@ -20,23 +20,23 @@ export function ColumnMapper({ headers, onSave }: { headers: string[], onSave: (
   };
 
   return (
-    <div className="bg-white/5 border border-white/10 rounded-xl p-6 space-y-6">
+    <div className="bg-white/5 border border-white/10 rounded-2xl p-6 md:p-8 space-y-6">
       <div className="border-b border-white/10 pb-4">
-        <h3 className="text-lg font-bold text-white uppercase tracking-tight">Data Mapping</h3>
-        <p className="text-xs text-slate-400">Match your Google Sheet columns to the HaaS Registry.</p>
+        <h3 className="text-xl font-bold text-white tracking-tight">Data Field Mapping</h3>
+        <p className="text-sm text-slate-300 mt-1">Match your Google Sheet / Google Form response columns to the Registry fields.</p>
       </div>
 
       <div className="grid gap-4">
         {SYSTEM_FIELDS.map((field) => (
-          <div key={field.id} className="flex items-center justify-between bg-black/20 p-3 rounded-lg">
-            <label className="text-sm font-medium text-slate-300">{field.label}</label>
+          <div key={field.id} className="flex flex-col sm:flex-row sm:items-center justify-between bg-black/40 p-4 rounded-xl border border-white/5 gap-3">
+            <label className="text-sm md:text-base font-semibold text-slate-200">{field.label}</label>
             <select 
-              className="bg-zinc-900 text-white text-xs border border-white/20 rounded p-2 focus:border-emerald-500 outline-none w-1/2"
+              className="bg-zinc-900 text-white text-sm md:text-base border border-white/20 rounded-xl px-4 py-2.5 focus:border-emerald-500 outline-none w-full sm:w-1/2 cursor-pointer font-sans"
               onChange={(e) => handleSelect(field.id, e.target.value)}
               value={mapping[field.id] || ""}
             >
-              <option value="">-- Select Column --</option>
-              {headers.map(h => <option key={h} value={h}>{h}</option>)}
+              <option value="" className="text-slate-400">-- Select Column --</option>
+              {headers.map(h => <option key={h} value={h} className="text-white bg-zinc-900">{h}</option>)}
             </select>
           </div>
         ))}
@@ -45,7 +45,7 @@ export function ColumnMapper({ headers, onSave }: { headers: string[], onSave: (
       <button 
         onClick={() => onSave(mapping)}
         disabled={Object.keys(mapping).length < SYSTEM_FIELDS.length}
-        className="w-full bg-emerald-500 text-black font-bold py-3 rounded-lg uppercase text-xs hover:bg-emerald-400 disabled:opacity-30 transition-all"
+        className="w-full bg-emerald-500 text-black font-bold py-3.5 rounded-xl uppercase text-sm hover:bg-emerald-400 disabled:opacity-30 transition-all cursor-pointer"
       >
         Confirm & Initialize Node
       </button>

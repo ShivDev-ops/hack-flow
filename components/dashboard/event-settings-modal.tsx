@@ -50,44 +50,47 @@ export function EventSettingsModal({ event, isOpen, onClose }: { event: Event, i
   };
 
   return (
-    <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/90 backdrop-blur-md p-[16px]">
-      {/* FIX: max-w-[576px] strictly controls width */}
-      <div className="bg-[#050505] border border-white/10 w-full max-w-[576px] rounded-3xl overflow-hidden shadow-2xl animate-in zoom-in-95 duration-200">
+    <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/90 backdrop-blur-md p-4">
+      <div className="bg-[#09090b] border border-white/10 w-full max-w-[620px] rounded-3xl overflow-hidden shadow-2xl animate-in zoom-in-95 duration-200">
         
         {/* Header */}
-        <div className="flex justify-between items-center p-[24px] border-b border-white/5 bg-white/[0.02]">
-          <span className="text-[10px] font-black text-white uppercase tracking-widest flex items-center gap-[8px]">
-            <div className={`w-[6px] h-[6px] rounded-full ${formData.is_active ? 'bg-white shadow-[0_0_8px_rgba(255,255,255,0.8)]' : 'bg-white/20'}`} />
-            Telemetry_Config // {event.name}
+        <div className="flex justify-between items-center p-6 md:p-8 border-b border-white/10 bg-white/[0.02]">
+          <span className="text-base md:text-lg font-bold text-white tracking-wide flex items-center gap-3">
+            <div className={`w-2.5 h-2.5 rounded-full ${formData.is_active ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]' : 'bg-white/20'}`} />
+            Telemetry Config // {event.name}
           </span>
-          <button onClick={onClose} className="text-[#a1a1aa] hover:text-white transition-colors">
-            <X size={20} />
+          <button onClick={onClose} className="text-white/40 hover:text-white transition-colors p-1 cursor-pointer">
+            <X size={22} />
           </button>
         </div>
 
         {/* Form Body */}
-        <div className="p-[32px] space-y-[24px]">
-          <div className="grid grid-cols-2 gap-[16px]">
-            <div className="space-y-[8px]">
-              <label className="text-[9px] font-bold text-[#a1a1aa] uppercase ml-[4px]">Launch Sequence (Start)</label>
+        <div className="p-6 md:p-8 space-y-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            <div className="space-y-2">
+              <label className="text-sm md:text-base font-bold text-white/90 uppercase tracking-wider block ml-1">
+                Start Time
+              </label>
               <div className="relative">
-                <Clock className="absolute left-[16px] top-1/2 -translate-y-1/2 text-[#a1a1aa]" size={14} />
+                <Clock className="absolute left-4 top-1/2 -translate-y-1/2 text-white/40" size={18} />
                 <input 
                   type="datetime-local"
-                  className="w-full bg-white/[0.03] border border-white/10 rounded-xl pl-[40px] pr-[16px] py-[12px] text-[10px] text-white focus:border-white/40 focus:bg-white/[0.06] outline-none font-mono transition-all"
+                  className="w-full bg-white/[0.04] border border-white/15 rounded-2xl pl-12 pr-4 py-3.5 text-base text-white focus:border-white/50 focus:bg-white/[0.08] outline-none font-sans transition-all"
                   value={formData.start_time}
                   onChange={(e) => setFormData({...formData, start_time: e.target.value})}
                 />
               </div>
             </div>
 
-            <div className="space-y-[8px]">
-              <label className="text-[9px] font-bold text-[#a1a1aa] uppercase ml-[4px]">End Sequence (Lock)</label>
+            <div className="space-y-2">
+              <label className="text-sm md:text-base font-bold text-white/90 uppercase tracking-wider block ml-1">
+                End Time
+              </label>
               <div className="relative">
-                <Clock className="absolute left-[16px] top-1/2 -translate-y-1/2 text-[#a1a1aa]" size={14} />
+                <Clock className="absolute left-4 top-1/2 -translate-y-1/2 text-white/40" size={18} />
                 <input 
                   type="datetime-local"
-                  className="w-full bg-white/[0.03] border border-white/10 rounded-xl pl-[40px] pr-[16px] py-[12px] text-[10px] text-white focus:border-white/40 focus:bg-white/[0.06] outline-none font-mono transition-all"
+                  className="w-full bg-white/[0.04] border border-white/15 rounded-2xl pl-12 pr-4 py-3.5 text-base text-white focus:border-white/50 focus:bg-white/[0.08] outline-none font-sans transition-all"
                   value={formData.end_time}
                   onChange={(e) => setFormData({...formData, end_time: e.target.value})}
                 />
@@ -95,15 +98,17 @@ export function EventSettingsModal({ event, isOpen, onClose }: { event: Event, i
             </div>
           </div>
 
-          <div className="space-y-[16px]">
-            <div className="space-y-[8px]">
-              <label className="text-[9px] font-bold text-[#a1a1aa] uppercase ml-[4px]">Max Team Size</label>
+          <div className="space-y-5">
+            <div className="space-y-2">
+              <label className="text-sm md:text-base font-bold text-white/90 uppercase tracking-wider block ml-1">
+                Max Team Size
+              </label>
               <div className="relative">
-                <Users className="absolute left-[16px] top-1/2 -translate-y-1/2 text-[#a1a1aa]" size={14} />
+                <Users className="absolute left-4 top-1/2 -translate-y-1/2 text-white/40" size={18} />
                 <input 
                   type="number"
                   min="1"
-                  className="w-full bg-white/[0.03] border border-white/10 rounded-xl pl-[40px] pr-[16px] py-[12px] text-[10px] text-white focus:border-white/40 focus:bg-white/[0.06] outline-none font-mono transition-all"
+                  className="w-full bg-white/[0.04] border border-white/15 rounded-2xl pl-12 pr-4 py-3.5 text-base text-white focus:border-white/50 focus:bg-white/[0.08] outline-none font-sans transition-all"
                   placeholder="4"
                   value={formData.max_team_size || ""}
                   onChange={(e) => {
@@ -114,22 +119,24 @@ export function EventSettingsModal({ event, isOpen, onClose }: { event: Event, i
               </div>
             </div>
 
-            <div className="space-y-[8px]">
-              <label className="text-[9px] font-bold text-[#a1a1aa] uppercase ml-[4px]">System Status</label>
+            <div className="space-y-2">
+              <label className="text-sm md:text-base font-bold text-white/90 uppercase tracking-wider block ml-1">
+                System Status
+              </label>
               <button 
                 onClick={() => setFormData({...formData, is_active: !formData.is_active})}
-                className={`w-full flex items-center justify-between p-[16px] rounded-xl border transition-all ${
+                className={`w-full flex items-center justify-between p-4.5 rounded-2xl border transition-all cursor-pointer ${
                   formData.is_active 
-                  ? 'bg-white/[0.05] border-white/30 text-white' 
-                  : 'bg-black border-white/10 text-[#a1a1aa]'
+                  ? 'bg-white/[0.05] border-white/20 text-white' 
+                  : 'bg-black border-white/10 text-white/40'
                 }`}
               >
-                <div className="flex items-center gap-[8px]">
-                  <div className={`w-[8px] h-[8px] rounded-full ${formData.is_active ? 'bg-white animate-pulse' : 'bg-[#a1a1aa]'}`} />
-                  <span className="text-[10px] font-black uppercase tracking-widest">{formData.is_active ? 'Live' : 'Offline'}</span>
+                <div className="flex items-center gap-3">
+                  <div className={`w-3 h-3 rounded-full ${formData.is_active ? 'bg-emerald-400 animate-pulse' : 'bg-white/20'}`} />
+                  <span className="text-sm md:text-base font-bold uppercase tracking-wider">{formData.is_active ? 'Active / Live' : 'Offline / Inactive'}</span>
                 </div>
-                <div className={`w-[40px] h-[20px] rounded-full relative transition-colors ${formData.is_active ? 'bg-white' : 'bg-white/10'}`}>
-                  <div className={`absolute top-[4px] w-[12px] h-[12px] rounded-full transition-all ${formData.is_active ? 'right-[4px] bg-black' : 'left-[4px] bg-[#a1a1aa]'}`} />
+                <div className={`w-12 h-6 rounded-full relative transition-colors ${formData.is_active ? 'bg-emerald-500' : 'bg-white/15'}`}>
+                  <div className={`absolute top-1 w-4 h-4 rounded-full transition-all ${formData.is_active ? 'right-1 bg-black' : 'left-1 bg-white/60'}`} />
                 </div>
               </button>
             </div>
@@ -138,9 +145,9 @@ export function EventSettingsModal({ event, isOpen, onClose }: { event: Event, i
           <button 
             onClick={handleSave}
             disabled={loading || !formData.start_time || !formData.end_time || formData.max_team_size < 1}
-            className="w-full bg-white hover:bg-zinc-200 disabled:bg-white/10 disabled:text-[#a1a1aa] disabled:opacity-50 text-black font-black py-[16px] rounded-xl uppercase text-[10px] flex items-center justify-center gap-[8px] transition-all shadow-lg active:scale-95 disabled:active:scale-100"
+            className="w-full bg-white hover:bg-zinc-200 disabled:bg-white/10 disabled:text-white/40 disabled:opacity-50 text-black font-black py-4.5 rounded-2xl uppercase text-base flex items-center justify-center gap-2.5 transition-all shadow-lg active:scale-95 disabled:active:scale-100 cursor-pointer"
           >
-            {loading ? <Loader2 className="animate-spin" size={16} /> : <><Save size={16} /> Commit Configuration</>}
+            {loading ? <Loader2 className="animate-spin" size={20} /> : <><Save size={20} /> Commit Configuration</>}
           </button>
         </div>
       </div>

@@ -161,10 +161,13 @@ export const authOptions: AuthOptions = {
 };
 
 const handler = NextAuth(authOptions);
+
 export async function GET(req: any, ctx: any) {
-  return handler(req, ctx);
+  const params = await ctx?.params;
+  return handler(req, { ...ctx, params });
 }
 
 export async function POST(req: any, ctx: any) {
-  return handler(req, ctx);
+  const params = await ctx?.params;
+  return handler(req, { ...ctx, params });
 }

@@ -192,8 +192,8 @@ export default function MissionSpecsPage() {
       
       {/* LEFT: CONFIG FORM */}
       <div className="space-y-6">
-        <h1 className="text-3xl font-black text-white uppercase italic tracking-tighter mb-2">Mission_Specs</h1>
-        <p className="text-white/40 mb-8 text-sm">Define the core resources for your project. This enables AI progress tracking and automated telemetry.</p>
+        <h1 className="text-3xl font-black text-white tracking-tight mb-2">Project Specs</h1>
+        <p className="text-white/60 mb-8 text-sm">Define the core resources for your project. This enables AI progress tracking and automated evaluation.</p>
         
         {!isLead && (
            <div className="bg-amber-500/10 border border-amber-500/20 text-amber-300 p-4 rounded-xl text-sm mb-8">

@@ -35,8 +35,8 @@ async function MissionBriefingPage() {
           <Book size={24} />
         </div>
         <div>
-            <h1 className="text-3xl font-black text-white uppercase italic tracking-tighter">Mission_Briefing</h1>
-            <p className="text-white/40">Event: {data.name}</p>
+            <h1 className="text-3xl font-black text-white tracking-tight">Briefing</h1>
+            <p className="text-white/60">Event: {data.name}</p>
         </div>
       </header>
 

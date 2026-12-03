@@ -4,31 +4,32 @@ import React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { 
-  Terminal, 
-  Network, 
+  LayoutDashboard, 
+  CheckSquare, 
   Trophy, 
   FileText, 
-  ShieldAlert,
+  ShieldCheck,
   BookOpen,
-  LayoutGrid
+  LayoutGrid,
+  Settings
 } from "lucide-react";
 
 export function LabSidebarNav({ eventId }: { eventId?: string | null }) {
   const pathname = usePathname();
 
   const navItems = [
-    { name: "Terminal", path: "/lab/dashboard/terminal", icon: Terminal },
-    { name: "Objectives", path: "/lab/dashboard/kanban", icon: FileText },
+    { name: "Overview", path: "/lab/dashboard/terminal", icon: LayoutDashboard },
+    { name: "Tasks", path: "/lab/dashboard/kanban", icon: CheckSquare },
     { name: "Leaderboard", path: "/lab/leaderboard", icon: Trophy },
     { name: "War Room", path: eventId ? `/war-room/${eventId}` : "#", icon: LayoutGrid },
-    { name: "Mission_Specs", path: "/lab/specs", icon: FileText },
-    { name: "Mission_Briefing", path: "/lab/dashboard/briefing", icon: BookOpen },
-    { name: "Config-Sys", path: "/lab/dashboard/config-sys", icon: ShieldAlert },
-    { name: "Sys_Setup", path: "/lab/config", icon: Network },
+    { name: "Project Specs", path: "/lab/specs", icon: FileText },
+    { name: "Briefing", path: "/lab/dashboard/briefing", icon: BookOpen },
+    { name: "Task Validation", path: "/lab/dashboard/config-sys", icon: ShieldCheck },
+    { name: "Project Setup", path: "/lab/config", icon: Settings },
   ];
 
   return (
-    <nav className="flex-1 space-y-1 px-4">
+    <nav className="flex-1 space-y-1.5 px-4">
       {navItems.map((item) => {
         const isActive = pathname === item.path;
         const Icon = item.icon;
@@ -36,14 +37,14 @@ export function LabSidebarNav({ eventId }: { eventId?: string | null }) {
           <Link
             key={item.name}
             href={item.path}
-            className={`flex items-center gap-4 px-4 py-3.5 rounded-xl transition-all ${
+            className={`flex items-center gap-3.5 px-4 py-3 rounded-xl transition-all ${
               isActive
-                ? "bg-white text-black font-black"
-                : "text-white/40 hover:text-white hover:bg-white/5 font-bold"
+                ? "bg-white text-black font-bold shadow-sm"
+                : "text-white/60 hover:text-white hover:bg-white/5 font-medium"
             }`}
           >
-            <Icon size={16} />
-            <span className="text-[10px] uppercase tracking-[0.2em] font-label-caps">
+            <Icon size={18} className={isActive ? "text-black" : "text-white/50"} />
+            <span className="text-sm font-semibold tracking-wide">
               {item.name}
             </span>
           </Link>

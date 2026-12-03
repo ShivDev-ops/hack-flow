@@ -19,7 +19,7 @@ export async function createEventAction(
   const session = await getServerSession(authOptions);
   
   if (!session?.user?.name) {
-    console.error("[LINKAGE_DEBUG] UNAUTHORIZED: No session user name found.");
+    console.error("[LINKAGE_DEBUG] UNAUTHORIZED: Noa session user name found.");
     return { success: false, error: "UNAUTHORIZED: Session expired." };
   }
 
